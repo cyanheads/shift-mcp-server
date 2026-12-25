@@ -10,17 +10,16 @@ import {
   createMockContext,
   runToolContract as executeToolContract,
 } from '@cyanheads/mcp-ts-core/testing';
+import { toolContractSuite } from '@cyanheads/mcp-ts-core/testing/vitest';
 import { beforeEach, expect, it } from 'vitest';
 import { statusResource } from '@/mcp-server/resources/definitions/status.resource.js';
 import { workspaceStatusResource } from '@/mcp-server/resources/definitions/workspace-status.resource.js';
+import { checkIn } from '@/mcp-server/tools/definitions/check-in.tool.js';
+import { checkOut } from '@/mcp-server/tools/definitions/check-out.tool.js';
+import { shiftStatus } from '@/mcp-server/tools/definitions/status.tool.js';
 import { notify, workers } from '../worker-fixture.js';
 
 beforeEach(() => workers.clear());
-
-import { toolContractSuite } from '@cyanheads/mcp-ts-core/testing/vitest';
-
-import { checkIn } from '@/mcp-server/tools/definitions/check-in.tool.js';
-import { checkOut } from '@/mcp-server/tools/definitions/check-out.tool.js';
 
 async function runToolContract(...args: Parameters<typeof executeToolContract>) {
   const result = await executeToolContract(...args);
@@ -48,12 +47,12 @@ it('keeps multiline session fields on one line and uses accurate solo update wor
   });
 
   expect(first.structuredContent).toMatchObject({ workspace, gist, files });
-  expect(textOf(first)).toContain('- **Workspace:** project notes');
-  expect(textOf(first)).toContain('- **Gist:** writing unit tests today');
-  expect(textOf(first)).toContain('- **Files:** src/line with breaks here.ts');
+  expect(textOf(first)).toContain('- **Workspace:** `"project\\nnotes"`');
+  expect(textOf(first)).toContain('- **Gist:** "writing\\r\\nunit\\ntests\\rtoday"');
+  expect(textOf(first)).toContain('- **Files:** `"src/line\\r\\nwith\\nbreaks\\rhere.ts"`');
   expect(checkout.structuredContent).toMatchObject({ summary: 'finished\r\nunit\ntests\rtoday' });
   expect(textOf(checkout)).toContain('Summary: "finished\\r\\nunit\\ntests\\rtoday"');
-  expect(textOf(checkout)).toContain('Workspace: project notes');
+  expect(textOf(checkout)).toContain('Workspace: `"project\\nnotes"`');
   expect(update.structuredContent).toMatchObject({ gist, files });
   expect(update.structuredContent.notice).toContain('No other agents are currently active.');
   expect(update.structuredContent.notice).not.toContain('first to check in');
@@ -109,6 +108,76 @@ it('compares literal workspace paths and deduplicates claims without changing de
   });
   expect(clear.structuredContent).toMatchObject({ files: [], overlaps: [] });
   expect(clear.structuredContent.notice).not.toContain('src/shared.ts');
+});
+
+it('compares outside and returning claims from an absolute root in both directions', async () => {
+  const workspace = '/work/app';
+  const files = ['../app/src/api.ts', '../../work/app/src/api.ts', '../sibling/file.ts'];
+  const a = await runToolContract(checkIn, { workspace, gist: 'API', files });
+  const b = await runToolContract(checkIn, {
+    workspace,
+    gist: 'review',
+    files: ['src/api.ts', '/work/sibling/file.ts', '../app-two/src/api.ts'],
+  });
+  const updated = await runToolContract(checkIn, {
+    workspace,
+    gist: 'patch',
+    workerId: a.structuredContent.workerId,
+  });
+  expect(updated.structuredContent.files).toEqual(files);
+  for (const [reply, peer] of [
+    [b, a],
+    [updated, b],
+  ] as const) {
+    const workerIds = [peer.structuredContent.workerId];
+    expect(reply.structuredContent.overlaps).toEqual([
+      { file: 'src/api.ts', workerIds },
+      { file: '/work/sibling/file.ts', workerIds },
+    ]);
+    expect(reply.structuredContent.notice).toContain('src/api.ts');
+    expect(textOf(reply)).toContain('/work/sibling/file.ts');
+  }
+  await runToolContract(checkIn, { workspace: 'app', gist: 'opaque', files });
+  const opaque = await runToolContract(checkIn, {
+    workspace: 'app',
+    gist: 'peer',
+    files: ['src/api.ts', '/work/sibling/file.ts'],
+  });
+  expect(opaque.structuredContent.overlaps).toEqual([]);
+});
+
+it('preserves markup, path boundaries and newlines across session, handoff and status text', async () => {
+  const workspace = '__tests__';
+  const files = ['src/__tests__/__init__.py', 'a.ts, b.ts', 'line\nbreak.ts', 'a\\|b', 'tick`"'];
+  const gist = 'Check List<T>';
+  const peer = await runToolContract(checkIn, { workspace, gist: 'review' });
+  const created = await runToolContract(checkIn, { workspace, gist, files });
+  expect(created.structuredContent).toMatchObject({ workspace, gist, files });
+  const checkout = await runToolContract(checkOut, {
+    workspace,
+    workerId: created.structuredContent.workerId,
+  });
+  for (const reply of [created, checkout]) {
+    expect(textOf(reply)).toContain('`"__tests__"`');
+    expect(textOf(reply)).toContain('`shift://status?workspace=__tests__`');
+  }
+  const update = await runToolContract(checkIn, {
+    workspace,
+    gist: 'review',
+    workerId: peer.structuredContent.workerId,
+  });
+  expect(update.structuredContent.recentlyFinished).toMatchObject([{ gist, files }]);
+  const roster = await workspaceStatusResource.handler({ workspace }, createMockContext());
+  for (const text of [textOf(created), textOf(update), String(roster)]) {
+    expect(text).toContain('Check List\\<T>');
+    expect(text).toContain('`"src/__tests__/__init__.py"`, `"a.ts, b.ts"`, `"line\\nbreak.ts"`');
+    expect(text).toContain('``"tick`\\""``');
+    const row = text
+      .split('\n')
+      .find((line) => line.startsWith(`| ${created.structuredContent.workerId} |`));
+    expect(row).toContain('`"a\\\\\\|b"`');
+    expect(row?.match(/(?:^|[^\\])(?:\\\\)*\|/g)).toHaveLength(6);
+  }
 });
 
 it('rejects new empty claims and ignores stored legacy empty entries during comparison', async () => {
@@ -222,6 +291,47 @@ it('returns a removed worker’s handoff to existing peers and both status resou
   }
 });
 
+it('reads retained handoffs without joining, advancing a guard or consuming a cursor', async () => {
+  const a = await runToolContract(checkIn, { gist: 'observer' });
+  const { workerId, lastSeenAt, handoffCursor } = a.structuredContent;
+  const b = await runToolContract(checkIn, { gist: 'finished', files: ['src/__init__.py'] });
+  const leavingId = b.structuredContent.workerId;
+  await runToolContract(checkOut, { workerId: leavingId, summary: 'ready' });
+  const c = await runToolContract(checkIn, { gist: 'arrived late', afterHandoff: handoffCursor });
+  expect(c.structuredContent.recentlyFinished).toEqual([]);
+  notify.mockClear();
+  for (const args of [{}, { workspace: '' }, { workspace: 'test' }]) {
+    const result = await runToolContract(shiftStatus, args);
+    expect(result.structuredContent).toMatchObject({
+      workspace: 'test',
+      statusUri: 'shift://status?workspace=test',
+      activeWorkers: c.structuredContent.activeWorkers,
+      recentlyFinished: [
+        { workerId: leavingId, gist: 'finished', files: ['src/__init__.py'], summary: 'ready' },
+      ],
+    });
+    const text = textOf(result);
+    expect(text).toContain(String(await statusResource.handler({}, createMockContext())));
+    expect(text).toContain('`shift://status?workspace=test`');
+    expect(text).toContain('`"src/__init__.py"`');
+    expect(text).toContain('ready');
+    expect(text).toContain(String(lastSeenAt));
+  }
+  const other = await runToolContract(shiftStatus, { workspace: '__other__' });
+  expect(other.structuredContent).toMatchObject({ activeWorkers: [], recentlyFinished: [] });
+  expect(textOf(other)).toContain('Workspace: `"__other__"`');
+  const invalid = await runToolContract(shiftStatus, { workspace: '\uD800' });
+  expect(invalid.structuredContent).toMatchObject({
+    error: { code: JsonRpcErrorCode.ValidationError },
+  });
+  expect(notify).not.toHaveBeenCalled();
+  const removal = await runToolContract(checkOut, { workerId, ifLastSeenAt: lastSeenAt });
+  expect(removal.structuredContent).toMatchObject({ removed: true });
+  const pruned = await runToolContract(shiftStatus, {});
+  expect(pruned.structuredContent.recentlyFinished).toMatchObject([{ workerId, gist: 'observer' }]);
+  expect(textOf(pruned)).not.toContain(String(leavingId));
+});
+
 it('characterizes patch semantics, timestamp stability and distinct session IDs', async () => {
   const first = await runToolContract(checkIn, { gist: 'first', files: ['a.ts'] });
   const second = await runToolContract(checkIn, { gist: 'second' });
@@ -278,6 +388,22 @@ it('distinguishes an idempotent removal from a missing session', async () => {
   expect(repeated.structuredContent?.removed).toBe(false);
   expect(notify).not.toHaveBeenCalled();
 });
+
+it.each([null, '', ' ', 'yesterday', false, 0, [], {}].map((ifLastSeenAt) => ({ ifLastSeenAt })))(
+  'does not turn the guard $ifLastSeenAt into an unguarded check-out',
+  async ({ ifLastSeenAt }) => {
+    const session = await runToolContract(checkIn, { gist: 'keep' });
+    const workerId = String(session.structuredContent.workerId);
+    notify.mockClear();
+    const result = await runToolContract(checkOut, { workerId, ifLastSeenAt });
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.InvalidParams, data: { reason: 'invalid_arguments' } },
+    });
+    expect(textOf(result)).toContain('ifLastSeenAt');
+    expect(workers.get(workerId)?.gist).toBe('keep');
+    expect(notify).not.toHaveBeenCalled();
+  },
+);
 
 it('normalizes ASCII worker IDs before lookup', () => {
   expect(checkOut.input.parse({ workerId: 'aBc123' }).workerId).toBe('ABC123');
@@ -374,7 +500,7 @@ it('renders escaped roster rows and preserves the roster as literal text in unkn
     const rows = text.split('\n').filter((line) => line.startsWith('|'));
     expect(rows).toHaveLength(4);
     expect(rows.find((row) => row.startsWith(`| ${first.structuredContent.workerId} |`))).toContain(
-      'one\\\\\\|two three four five\\\\',
+      String.raw`"one\\\\\|two\r\nthree\nfour\rfive\\\\"`,
     );
     expect(rows.find((row) => row.startsWith(`| ${peer.structuredContent.workerId} |`))).toContain(
       'following',
@@ -382,16 +508,13 @@ it('renders escaped roster rows and preserves the roster as literal text in unkn
   }
 });
 
-it('decodes a qualified workspace once, keeping percent signs, plus and Unicode exact', async () => {
+it('passes the decoded workspace to storage without interpreting literal percent escapes', async () => {
   const workspace = 'project%2F + ?#研究';
   const result = await runToolContract(checkIn, { gist: 'opaque', workspace });
   expect(result.structuredContent?.statusUri).toBe(
     `shift://status?workspace=${encodeURIComponent(workspace)}`,
   );
-  const text = await workspaceStatusResource.handler(
-    { workspace: encodeURIComponent(workspace) },
-    createMockContext(),
-  );
+  const text = await workspaceStatusResource.handler({ workspace }, createMockContext());
   expect(text).toContain('opaque');
   expect(await statusResource.handler({}, createMockContext())).not.toContain('opaque');
 });
@@ -407,7 +530,7 @@ it('directs a worker in the wrong workspace to resume only its own session', asy
     workerId: session.structuredContent.workerId,
   });
   const hint =
-    'Use your original workspace and your own saved or confirmed workerId. If you cannot confirm it, omit workerId to start a new session.';
+    'Use your original workspace and your own saved or confirmed workerId. If you cannot confirm it, omit workerId to start a new session. Use shift_status to inspect the roster if your client cannot read resources.';
   expect(error.structuredContent).toMatchObject({
     error: {
       code: JsonRpcErrorCode.NotFound,
@@ -436,13 +559,15 @@ it('keeps multiline and special checkout summaries distinct', async () => {
       workerId: checkInResult.structuredContent.workerId,
       summary,
     });
-    expect(checkout.structuredContent).toMatchObject({ removed: true, summary });
+    expect(checkout.structuredContent).toMatchObject({ removed: true });
+    if (summary === '') expect(checkout.structuredContent).not.toHaveProperty('summary');
+    else expect(checkout.structuredContent.summary).toBe(summary);
     responses.push(textOf(checkout));
   }
   expect(responses[0]).toContain('Summary: "Updated\\nunit tests"');
   expect(responses[1]).toContain('Summary: "Updated\\\\\\nunit tests"');
   expect(responses[2]).toContain('Summary: Updated unit tests');
-  expect(responses[3]).toContain('Summary: ""');
+  expect(responses[3]).not.toContain('Summary:');
   expect(responses[4]).toContain('Summary: "—"');
   expect(responses[5]).toContain('Summary: "Done\\tchecking"');
   const status = await statusResource.handler({}, createMockContext());

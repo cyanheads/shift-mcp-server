@@ -2,9 +2,9 @@
 
 **Server:** shift-mcp-server
 **Version:** 0.3.0
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.22`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -115,8 +115,8 @@ export const statusResource = resource('shift://status', {
   mimeType: 'text/markdown',
 
   handler() {
-    const { activeWorkers, recentlyFinished } = getWorkerStore().status(resolveWorkspace());
-    return formatRoster(activeWorkers, recentlyFinished);
+    const workspace = resolveWorkspace();
+    return formatRoster(workspace, getWorkerStore().status(workspace));
   },
 
   format: (text, meta) => [{ uri: meta.uri.href, text: text as string, mimeType: meta.mimeType }],
@@ -131,6 +131,8 @@ export const statusResource = resource('shift://status', {
 
 `src/config/server-config.ts` reads `SHIFT_STATE_DIR`, `SHIFT_WORKSPACE`, and `CLAUDE_PROJECT_DIR` during setup. SQLite defaults to `~/.local/state/shift-mcp-server/roster.sqlite`. The default workspace comes from `SHIFT_WORKSPACE` if set. Otherwise use the real Git root of `CLAUDE_PROJECT_DIR` or the launch directory, or the real directory itself outside Git. Explicit workspace selectors are opaque. Sessions persist across restarts until check-out. `docs/design.md` records transaction and namespace rules.
 
+For env booleans use `z.stringbool()`, never `z.coerce.boolean()` — `Boolean("false")` is `true`, so a coerced flag can't be disabled through the environment. `z.stringbool()` parses `true/false`, `1/0`, `yes/no`, `on/off`, `y/n`, and `enabled/disabled` (any case) and rejects anything else, so `=false` actually disables.
+
 ### Server identity and instructions
 
 `createApp()` forwards identity fields to the SDK's `initialize` response and the server manifest (`/.well-known/mcp.json`). `name` and `title` are both the hyphenated repo name — display identity is the machine name on every surface, and `lint:packaging` enforces the match. `description` and `websiteUrl` are derived from `package.json`; duplicating them here is drift.
@@ -139,12 +141,15 @@ export const statusResource = resource('shift://status', {
 await createApp({
   name: 'shift-mcp-server',
   title: 'shift-mcp-server',
-  tools: [checkIn, checkOut],
+  usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
+  decodeResourceParams: true,
+  skills: 'skills',
+  tools: [checkIn, checkOut, shiftStatus],
   resources: [statusResource, workspaceStatusResource],
 });
 ```
 
-`instructions` is available for optional server-level orientation sent on every `initialize`. Unset here — the coordination protocol ships in the `shift_check_in` response instead, where it reaches tool-only clients.
+`instructions` is available for optional server-level orientation sent on every `initialize`. Unset here — the coordination protocol ships in the `shift_check_in` response instead, where it reaches tool-only clients. `shift_status` lets those clients inspect the roster without claiming a session.
 
 ### Session posture and shutdown
 
@@ -186,7 +191,7 @@ Handlers receive a unified `ctx` object. Key properties:
 
 Handlers throw — the framework catches, classifies, and formats.
 
-**Recommended: typed error contract.** Declare `errors: [{ reason, code, when, recovery, retryable?, severity?, thrownBy? }]` on `tool()` / `resource()` to receive `ctx.fail(reason, …)` typed against the reason union. TypeScript catches typos at compile time, `data.reason` is auto-populated for observability, linter enforces conformance against the handler body. `recovery` is required (≥ 5 words, lint-validated) — the single source of truth for the agent's next move. The framework puts it on the wire whenever a failure carrying that `reason` arrives without a hint — a bare `ctx.fail('reason')` or a service throw with `data: { reason }` — as `data.recovery.hint`, mirrored into `content[]` text unless the message already contains it verbatim; override with an explicit `{ recovery: { hint: '...' } }` when dynamic runtime context matters. Every error envelope also carries `data.requestId`, the id the server's log records for that call carry, and `content[]` closes with `(reason … · request <id>)`. Mark an entry the service layer throws with `thrownBy: 'service'` so `error-contract-unthrown` skips it — lint-only metadata, nothing at runtime reads it. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) bubble freely and don't need declaring.
+**Recommended: typed error contract.** Declare `errors: [{ reason, code, when, recovery, retryable?, severity?, thrownBy? }]` on `tool()` / `resource()` to receive `ctx.fail(reason, …)` typed against the reason union. TypeScript catches typos at compile time, `data.reason` is auto-populated for observability, linter enforces conformance against the handler body. `recovery` is required (≥ 5 words, lint-validated) — the single source of truth for the agent's next move. The framework puts it on the wire whenever a failure carrying that `reason` arrives without a hint — a bare `ctx.fail('reason')` or a service throw with `data: { reason }` — as `data.recovery.hint`, mirrored into `content[]` text unless the message already contains it verbatim; override with an explicit `{ recovery: { hint: '...' } }` when dynamic runtime context matters. A declared `retryable` reaches the same failures the same way, as `data.retryable`, unless the throw sets its own. Every error envelope also carries `data.requestId`, the id the server's log records for that call carry, and `content[]` closes with `(reason … · request <id>)`. Mark an entry the service layer throws with `thrownBy: 'service'` so `error-contract-unthrown` skips it — lint-only metadata, nothing at runtime reads it. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) bubble freely and don't need declaring.
 
 ```ts
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
@@ -218,7 +223,7 @@ throw new Error('Item not found');           // → NotFound
 throw new Error('Invalid query format');     // → ValidationError
 
 // McpError — when no factory exists for the code
-import { McpError, JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 throw new McpError(JsonRpcErrorCode.InitializationFailed, 'Connection failed', { pool: 'primary' });
 ```
 
@@ -239,16 +244,18 @@ src/
       process-ownership.ts                         # Namespace identity and process liveness
   mcp-server/
     roster-format.ts                              # Active roster and handoff presentation
+    roster-output.ts                              # Shared worker and handoff schemas
     tools/definitions/
       check-in.tool.ts                            # shift_check_in
       check-out.tool.ts                           # shift_check_out
+      status.tool.ts                              # shift_status
       file-overlaps.ts                            # Lexical declared-file comparison
     resources/definitions/
       status.resource.ts                          # shift://status
       workspace-status.resource.ts                # shift://status{?workspace}
 ```
 
-Check-in updates the current process owner and last-seen time while preserving the session's original join order. Ownership probes are advisory and require a verified shared PID namespace. Check-out removes the worker, records a handoff when eligible peers remain, and prunes expired history inside one transaction. Both status resources format one committed snapshot through `roster-format.ts`.
+Check-in updates the current process owner and last-seen time while preserving the session's original join order. Ownership probes are advisory and require a verified shared PID namespace. A check-in cursor filters departures by event order without consuming them. Check-out compares `ifLastSeenAt` when supplied, removes a matching worker, records a handoff when eligible peers remain, and prunes expired history inside one transaction. `shift_status` and both status resources format the same committed snapshot through `roster-format.ts`.
 
 ---
 
@@ -301,7 +308,7 @@ Available skills:
 | `api-canvas` | DataCanvas: register tabular data, run SQL, export, plus the `spillover()` helper for big result sets — Tier 3 opt-in |
 | `api-config` | AppConfig, parseConfig, env vars |
 | `api-context` | Context interface, RequestContext, logger, state, multi-round-trip input |
-| `api-errors` | McpError, JsonRpcErrorCode, error patterns |
+| `api-errors` | JsonRpcErrorCode, McpError, error patterns |
 | `api-linter` | Definition linter rule catalog — invoked by `bun run lint:mcp` and `devcheck` |
 | `api-mirror` | MirrorService: persistent self-refreshing local mirror (embedded SQLite + FTS5) of a bulk upstream dataset — Tier 3 opt-in |
 | `api-services` | LLM, Speech, Graph services |
@@ -320,6 +327,8 @@ When you complete a skill's checklist, check the boxes and add a completion time
 
 **Runtime:** Scripts use Bun's native TypeScript execution — `bun run <cmd>` is the standard invocation. `npm run <cmd>` also works (npm delegates to bun).
 
+Keep `fast-check` on 4.x while `@cyanheads/mcp-ts-core` requires `^4.9.0` for fuzz tests. Remove its `devcheck.config.json` allowlist entry when the peer accepts 5.x. The `@opentelemetry/api` override keeps the SDK and framework on one tracer provider. Recheck both registration orders before removing it.
+
 | Command | Purpose |
 |:--------|:--------|
 | `bun run build` | Compile TypeScript |
@@ -329,7 +338,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run audit:fix` | `bun audit fix` — upgrade vulnerable packages to the lowest safe version within existing ranges (`--dry-run` previews, `--latest` rewrites ranges). First response when `devcheck` flags a transitive advisory; then `bun update <name>`, then `bun dedupe` |
 | `bun run audit:refresh` | Delete `bun.lock` and reinstall. Last resort after `audit:fix`, `bun update <name>`, and `bun dedupe` — re-resolves every ranged dep (the framework pin included) and rewrites the lockfile as `lockfileVersion: 2` |
 | `bun run lint:mcp` | Run the MCP definition linter standalone (rule catalog: `api-linter` skill) |
-| `bun run lint:packaging` | Check manifest parity, bundle contents, plugin manifests, and the published skill tree |
+| `bun run lint:packaging` | Packaging surface checks — `package.json` `author`, `server.json`/`manifest.json` env-var parity, `.mcpbignore` coverage, plugin manifests, the published `skills/` tree (run by devcheck) |
 | `bun run list-skills` | Print the skill registry |
 | `bun run tree` | Generate directory structure doc |
 | `bun run format` | Auto-fix formatting (safe fixes only) |
@@ -347,11 +356,11 @@ When you complete a skill's checklist, check the boxes and add a completion time
 
 ## Bundling
 
-`bun run bundle` produces a stdio `.mcpb` for Claude Desktop. Add new repo-only paths to `.mcpbignore` with a leading slash. The packer reads `.mcpbignore` and includes the root `skills/` tree when present. After packing, `scripts/clean-mcpb.ts` removes dev dependencies, dependency-shipped agent docs, platform-specific optional bindings, node-gyp intermediates, and framework build-time files. Runtime modules such as the SDK's `dist/ext/skills/` stay in the bundle.
+`bun run bundle` produces a stdio `.mcpb` for Claude Desktop. Add new repo-only paths to `.mcpbignore` with a leading slash. The packer reads `.mcpbignore` and includes the root `skills/` tree when present. After packing, `scripts/clean-mcpb.ts` removes dev dependencies, dependency-shipped agent docs, platform-specific optional bindings, node-gyp intermediates, and framework build-time files, and dependency test suites. Runtime modules such as the SDK's `dist/ext/skills/` stay in the bundle.
 
 **Adding an env var requires both files:** `server.json` (registry discovery, `environmentVariables[]`) and `manifest.json` (bundle install UX, `mcp_config.env` + `user_config`). `lint:packaging` (run by `devcheck`) verifies the env var names match, that every `user_config` option is wired into `mcp_config.env` as `"X": "${user_config.X}"` (the host substitutes nothing else — `"${X}"` reaches the server as that literal string), and that an optional string option carries `"default": ""`.
 
-**README install badges** (Claude Desktop `.mcpb`, Cursor, VS Code) and the `base64` / `encodeURIComponent` config-generation commands are ship-time concerns — run the `polish-docs-meta` skill, which carries the badge format, layout, and generation snippets in `framework-skills/polish-docs-meta/references/readme.md`.
+**README install badges** (Claude Desktop `.mcpb`, Codex, GitHub Copilot) and the `encodeURIComponent` config-generation command are ship-time concerns — run the `polish-docs-meta` skill, which carries the badge format, layout, and generation snippets in `framework-skills/polish-docs-meta/references/readme.md`.
 
 ---
 
@@ -393,7 +402,7 @@ security: false                            # optional — true ONLY for a source
 ```ts
 // Framework — z is re-exported, no separate zod import needed
 import { tool, z } from '@cyanheads/mcp-ts-core';
-import { McpError, JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 
 // Server's own code — via path alias
 import { getMyService } from '@/services/my-domain/my-service.js';
@@ -403,18 +412,19 @@ import { getMyService } from '@/services/my-domain/my-service.js';
 
 ## Checklist
 
-- [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.transform()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`)
+- [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`; no `.transform()` in `output`, though one in `input` lists as its input type)
 - [ ] Optional nested objects: handler guards for empty inner values from form-based clients (`if (input.obj?.field && ...)`, not just `if (input.obj)`). When regex/length constraints matter, use `z.union([z.literal(''), z.string().regex(...).describe(...)])` — literal variants are exempt from `describe-on-fields`.
 - [ ] JSDoc `@fileoverview` + `@module` on every file
 - [ ] `ctx.log` for logging — no `console` calls
 - [ ] Handlers throw on failure — error factories or plain `Error`, no try/catch
 - [ ] `format()` renders all data the LLM needs — different clients forward different surfaces (Claude Code → `structuredContent`, Claude Desktop → `content[]`); both must carry the same data
 - [ ] Actual roster mutations publish through `notifyWorkspace()` after commit; no-op check-out emits nothing
-- [ ] `workerId` inputs validate six ASCII letters/digits before uppercasing; Unicode expansion, whitespace and punctuation stay invalid
-- [ ] Table cells escape backslashes before pipes and flatten newlines; raw stored/structured values and full timestamps are preserved
+- [ ] An empty optional check-in `workerId` means join. Validate all other IDs as six ASCII letters/digits before uppercasing. Reject whitespace, punctuation and Unicode expansion.
+- [ ] Render paths and workspace keys as JSON code spans. Escape table pipes and preserve line breaks, list boundaries and full timestamps.
 - [ ] Tests isolate SQLite state in scratch directories; never read or mutate an installed user's roster
 - [ ] Registered in `createApp()` arrays (directly or via barrel exports)
 - [ ] Tests use `createMockContext()` from `@cyanheads/mcp-ts-core/testing`
+- [ ] `plugin.json` + `mcp.json` (Agent Plugins 1.0.0 — read by Codex, GitHub Copilot, VS Code, Kiro) populated — `plugin.json` `name` = the unscoped repo name (lowercase `a-z`, `0-9`, `-`, `.` only); `version`, `description`, `author`, `homepage`, `repository`, `license`, `keywords` from `package.json`; no other top-level field, `extensions` included. `mcp.json` holds one `"type": "stdio"` entry keyed by the unscoped name, `npx -y <full package name>`, and the same fixed `env` as `.codex-plugin/mcp.json`. Neither file carries a user-supplied variable (no `""`, no `${…}` besides `${PLUGIN_ROOT}`/`${PLUGIN_DATA}`): keys reach Codex through `.codex-plugin/mcp.json` `env_vars`, which works only while `.codex-plugin/plugin.json` keeps `"mcpServers": "./.codex-plugin/mcp.json"`
 - [ ] `.codex-plugin/plugin.json` populated — `name`, `version`, `description`, `repository`, `license` from `package.json`; `interface.displayName` = the unscoped repo name (never the npm scope — `lint:packaging` enforces this); `interface.shortDescription` from `package.json` description
 - [ ] `.codex-plugin/mcp.json` updated — server name key is the unscoped repo name; every user-supplied variable (API key, contact email, instance URL) is listed in `env_vars` so Codex forwards it from the user's environment. Never write `"KEY": ""` into `env` — an empty value replaces the user's exported key and is read as unset
 - [ ] `.claude-plugin/plugin.json` populated — `name`, `version`, `description`, `author`, `repository`, `license`, `keywords` from `package.json`; inline `mcpServers` entry keyed by the unscoped repo name. Every user-supplied variable is declared under `userConfig` (`type`, `title`, `description`; `sensitive: true` for keys and tokens; `required: true` or `default: ""`) and referenced from `env` as `"KEY": "${user_config.<option>}"` — mirror the `user_config` block in `manifest.json`. Never write `"KEY": ""` into `env`

@@ -8,11 +8,13 @@ import { expect, it } from 'vitest';
 
 import { checkIn } from '@/mcp-server/tools/definitions/check-in.tool.js';
 import { checkOut } from '@/mcp-server/tools/definitions/check-out.tool.js';
+import { shiftStatus } from '@/mcp-server/tools/definitions/status.tool.js';
 import { workers } from '../worker-fixture.js';
 
 it.each([
   ['shift_check_in', checkIn],
   ['shift_check_out', checkOut],
+  ['shift_status', shiftStatus],
 ])('keeps %s safe across generated and adversarial inputs', async (_name, definition) => {
   workers.clear();
 

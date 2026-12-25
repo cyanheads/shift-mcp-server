@@ -17,7 +17,8 @@ import {
 const directory = mkdtempSync(join(tmpdir(), 'shift-test-'));
 export const notify: Mock<(uri: string) => void> = vi.fn();
 initializeWorkerStore({ stateDir: directory, workspace: 'test', publish: notify });
-const db = new DatabaseSync(join(directory, 'roster.sqlite'));
+/** Independent connection for legacy writes and real writer contention. */
+export const db = new DatabaseSync(join(directory, 'roster.sqlite'));
 
 /** SQL-backed fixture helpers, never Casey's real coordination data. */
 export const workers = {

@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from '@cyanheads/mcp-ts-core';
-import { validationError } from '@cyanheads/mcp-ts-core/errors';
+import { serviceUnavailable, validationError } from '@cyanheads/mcp-ts-core/errors';
 import { ownerHasExited, processScope } from './process-ownership.js';
 import { initializeRosterSchema } from './roster-schema.js';
 
@@ -45,12 +45,24 @@ const finishedRow = declarationRow.extend({
   summary: z.string().nullable(),
 });
 const filesJson = z.array(z.string());
+const eventOrder = z.int().nonnegative();
 
 /** Six ASCII alphanumerics; schemas normalize only after this check. */
 export const WORKER_ID_PATTERN = /^[A-Za-z0-9]{6}$/;
 
 const BUSY_TIMEOUT_MS = 3_000;
 const initializationWait = new Int32Array(new SharedArrayBuffer(4));
+
+/** SQLite extended result codes retain SQLITE_BUSY or SQLITE_LOCKED in the low byte. */
+function isContention(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'errcode' in error &&
+    typeof error.errcode === 'number' &&
+    [5, 6].includes(error.errcode & 0xff)
+  );
+}
 
 /** Generate a six-character uppercase ID; allocation checks uniqueness. */
 export function generateWorkerId(): string {
@@ -97,15 +109,7 @@ export class WorkerStore {
           break;
         } catch (error) {
           const wait = Math.min(25, deadline - performance.now());
-          if (
-            wait <= 0 ||
-            typeof error !== 'object' ||
-            error === null ||
-            !('errcode' in error) ||
-            typeof error.errcode !== 'number' ||
-            ![5, 6].includes(error.errcode & 0xff)
-          )
-            throw error;
+          if (wait <= 0 || !isContention(error)) throw error;
           /** WAL transitions may bypass SQLite's busy handler; this setup-only
            * wait lets another process release its lock without resetting the budget. */
           Atomics.wait(initializationWait, 0, 0, wait);
@@ -146,15 +150,48 @@ export class WorkerStore {
     );
   }
 
+  private lastSeenAt(workspace: string, workerId: string) {
+    const row = this.db
+      .prepare('SELECT lastSeenAt FROM worker_activity WHERE workspace = ? AND workerId = ?')
+      .get(workspace, workerId);
+    return row ? activeRow.shape.lastSeenAt.parse(row.lastSeenAt) : undefined;
+  }
+
+  private lastEvent(): number {
+    return eventOrder.parse(
+      this.db.prepare('SELECT lastEvent FROM roster_order WHERE singleton = 1').get()?.lastEvent,
+    );
+  }
+
   /** Create or patch a session without changing its original check-in timestamp. */
   checkIn(
     workspace: string,
-    input: { gist: string; files?: string[] | undefined; workerId?: string | undefined },
+    input: {
+      gist: string;
+      files?: string[] | undefined;
+      workerId?: string | undefined;
+      afterHandoff?: number | undefined;
+    },
   ) {
     return this.transaction(() => {
-      const lastSeenAt = new Date().toISOString();
+      // Only a join advances the event counter during check-in.
+      const updateCursor = input.workerId ? this.lastEvent() : undefined;
+      if (
+        input.afterHandoff !== undefined &&
+        input.afterHandoff > (updateCursor ?? this.lastEvent())
+      ) {
+        throw validationError('afterHandoff exceeds the current roster event counter.', {
+          reason: 'invalid_handoff_cursor',
+        });
+      }
+      const now = Date.now();
       let session: WorkerSession & { lastSeenAt: string };
       if (input.workerId) {
+        // The workers_update trigger invalidates activity, so read the previous guard first.
+        const previous = this.lastSeenAt(workspace, input.workerId);
+        const lastSeenAt = new Date(
+          previous ? Math.max(now, Date.parse(previous) + 1) : now,
+        ).toISOString();
         const updated = this.db
           .prepare(
             `UPDATE workers SET gist = ?, files = COALESCE(?, files)
@@ -189,6 +226,7 @@ export class WorkerStore {
           }
         }
         if (!workerId) throw new Error('Failed to generate unique worker ID after 10 attempts');
+        const lastSeenAt = new Date(now).toISOString();
         session = {
           workerId,
           gist: input.gist,
@@ -213,22 +251,33 @@ export class WorkerStore {
           `UPDATE worker_activity SET lastSeenAt = ?, ownerScope = ?, ownerPid = ?
            WHERE workspace = ? AND workerId = ?`,
         )
-        .run(lastSeenAt, this.ownerScope ?? null, process.pid, workspace, session.workerId);
+        .run(session.lastSeenAt, this.ownerScope ?? null, process.pid, workspace, session.workerId);
       return {
         session,
         activeWorkers: this.list(workspace),
-        recentlyFinished: this.departures(workspace, session.workerId),
+        recentlyFinished: this.departures(workspace, session.workerId, input.afterHandoff),
+        handoffCursor: updateCursor ?? this.lastEvent(),
       };
     });
   }
 
   /** Return the actual deletion outcome, retaining idempotent success. */
-  checkOut(workspace: string, workerId: string, summary?: string): boolean {
+  checkOut(
+    workspace: string,
+    workerId: string,
+    summary?: string,
+    ifLastSeenAt?: string,
+  ): 'removed' | 'missing' | 'stillActive' {
     return this.transaction(() => {
+      if (ifLastSeenAt !== undefined) {
+        const current = this.lastSeenAt(workspace, workerId);
+        if (current === undefined) return 'missing';
+        if (current !== ifLastSeenAt) return 'stillActive';
+      }
       const removed = this.db
         .prepare('DELETE FROM workers WHERE workspace = ? AND workerId = ? RETURNING gist, files')
         .get(workspace, workerId);
-      if (!removed) return false;
+      if (!removed) return 'missing';
       const { gist, files } = checkoutRow.parse(removed);
       this.db.exec('UPDATE roster_order SET lastEvent = lastEvent + 1 WHERE singleton = 1');
       this.db
@@ -247,21 +296,25 @@ export class WorkerStore {
           new Date().toISOString(),
           workspace,
         );
-      return true;
+      return 'removed';
     });
   }
 
-  private departures(workspace: string, workerId: string | null = null): FinishedWorker[] {
+  private departures(
+    workspace: string,
+    workerId: string | null = null,
+    afterHandoff = 0,
+  ): FinishedWorker[] {
     return this.db
       .prepare(
         `SELECT workerId, gist, files, summary, checkedOutAt FROM departures
-         WHERE workspace = ? AND departedOrder > (
+         WHERE workspace = ? AND departedOrder > MAX(?, (
            SELECT MIN(joinedOrder) FROM worker_activity WHERE workspace = ?
              AND (? IS NULL OR workerId = ?)
-         )
+         ))
          ORDER BY departedOrder`,
       )
-      .all(workspace, workspace, workerId, workerId)
+      .all(workspace, afterHandoff, workspace, workerId, workerId)
       .map((raw) => {
         const { files, summary, ...departure } = finishedRow.parse(raw);
         return {
@@ -273,7 +326,12 @@ export class WorkerStore {
   }
 
   private transaction<T>(run: () => T, begin: 'BEGIN' | 'BEGIN IMMEDIATE' = 'BEGIN IMMEDIATE'): T {
-    this.db.exec(begin);
+    try {
+      this.db.exec(begin);
+    } catch (cause) {
+      if (begin !== 'BEGIN IMMEDIATE' || !isContention(cause)) throw cause;
+      throw serviceUnavailable('The roster writer is busy.', { reason: 'roster_busy' }, { cause });
+    }
     let committed = false;
     try {
       const result = run();

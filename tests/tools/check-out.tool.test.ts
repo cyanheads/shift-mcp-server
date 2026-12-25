@@ -29,7 +29,7 @@ describe('shift_check_out', () => {
 
       const result = await checkOut.handler(
         checkOut.input.parse({ workerId: SESSION.workerId }),
-        createMockContext(),
+        createMockContext({ errors: checkOut.errors }),
       );
 
       expect(result.workerId).toBe(SESSION.workerId);
@@ -42,7 +42,7 @@ describe('shift_check_out', () => {
 
       const result = await checkOut.handler(
         checkOut.input.parse({ workerId: SESSION.workerId, summary: 'Finished auth refactor.' }),
-        createMockContext(),
+        createMockContext({ errors: checkOut.errors }),
       );
 
       expect(result.summary).toBe('Finished auth refactor.');
@@ -53,7 +53,7 @@ describe('shift_check_out', () => {
 
       const result = await checkOut.handler(
         checkOut.input.parse({ workerId: SESSION.workerId }),
-        createMockContext(),
+        createMockContext({ errors: checkOut.errors }),
       );
 
       expect(result.summary).toBeUndefined();
@@ -62,7 +62,7 @@ describe('shift_check_out', () => {
     it('succeeds silently when the workerId does not exist (idempotent)', async () => {
       const result = await checkOut.handler(
         checkOut.input.parse({ workerId: 'NOPE00' }),
-        createMockContext(),
+        createMockContext({ errors: checkOut.errors }),
       );
 
       expect(result.workerId).toBe('NOPE00');
@@ -70,7 +70,7 @@ describe('shift_check_out', () => {
 
     it('succeeds silently when the worker was already checked out (idempotent)', async () => {
       workers.set(SESSION.workerId, { ...SESSION });
-      const ctx = createMockContext();
+      const ctx = createMockContext({ errors: checkOut.errors });
 
       await checkOut.handler(checkOut.input.parse({ workerId: SESSION.workerId }), ctx);
       const result = await checkOut.handler(
@@ -88,7 +88,7 @@ describe('shift_check_out', () => {
 
       await checkOut.handler(
         checkOut.input.parse({ workerId: SESSION.workerId }),
-        createMockContext(),
+        createMockContext({ errors: checkOut.errors }),
       );
 
       expect(workers.size).toBe(1);
@@ -101,14 +101,14 @@ describe('shift_check_out', () => {
 
       await checkOut.handler(
         checkOut.input.parse({ workerId: SESSION.workerId }),
-        createMockContext({ notifyResourceUpdated: notify }),
+        createMockContext({ errors: checkOut.errors, notifyResourceUpdated: notify }),
       );
       expect(notify).toHaveBeenCalledWith('shift://status');
 
       notify.mockClear();
       await checkOut.handler(
         checkOut.input.parse({ workerId: SESSION.workerId }),
-        createMockContext({ notifyResourceUpdated: notify }),
+        createMockContext({ errors: checkOut.errors, notifyResourceUpdated: notify }),
       );
       expect(notify).not.toHaveBeenCalled();
     });
@@ -119,7 +119,7 @@ describe('shift_check_out', () => {
   });
 
   describe('format', () => {
-    it('returns a single line without summary', () => {
+    it('returns the removal and literal workspace details without a summary', () => {
       expect(
         checkOut.format?.({
           workerId: 'ABC123',
@@ -130,7 +130,7 @@ describe('shift_check_out', () => {
       ).toEqual([
         {
           type: 'text',
-          text: 'Checked out Worker ABC123. Session ended.\nWorkspace: test\nStatus: shift://status?workspace=test\nRemoved: true',
+          text: 'Checked out Worker ABC123. Session ended.\nWorkspace: `"test"`\nStatus: `shift://status?workspace=test`\nRemoved: true',
         },
       ]);
     });
@@ -147,7 +147,7 @@ describe('shift_check_out', () => {
       ).toEqual([
         {
           type: 'text',
-          text: 'Checked out Worker ABC123. Session ended.\nWorkspace: test\nStatus: shift://status?workspace=test\nRemoved: true\nSummary: Finished auth refactor.',
+          text: 'Checked out Worker ABC123. Session ended.\nWorkspace: `"test"`\nStatus: `shift://status?workspace=test`\nRemoved: true\nSummary: Finished auth refactor.',
         },
       ]);
     });

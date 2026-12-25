@@ -34,7 +34,9 @@ describe('statusResource', () => {
 
   describe('handler', () => {
     it('returns empty-state markdown when no workers are active', async () => {
-      await expect(read()).resolves.toBe('## Active Workers (0)\nNo agents are currently active.');
+      await expect(read()).resolves.toBe(
+        'Workspace: `"test"`\n\n## Active Workers (0)\nNo agents are currently active.',
+      );
     });
 
     it('returns markdown with count and table for a single worker', async () => {

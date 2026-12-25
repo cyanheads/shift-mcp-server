@@ -14,14 +14,11 @@ export const workspaceStatusResource = resource('shift://status{?workspace}', {
   params: z.object({
     workspace: z
       .string()
-      .describe('Percent-encoded opaque workspace identifier from the resource URI.'),
+      .describe('Opaque workspace identifier decoded once from the resource URI.'),
   }),
   handler(params, ctx) {
     ctx.signal.throwIfAborted();
-    const { activeWorkers, recentlyFinished } = getWorkerStore().status(
-      decodeURIComponent(params.workspace),
-    );
-    return formatRoster(activeWorkers, recentlyFinished);
+    return formatRoster(params.workspace, getWorkerStore().status(params.workspace));
   },
   format: (text, meta) => [{ uri: meta.uri.href, text: text as string, mimeType: meta.mimeType }],
 });

@@ -67,7 +67,7 @@ it.each(['fresh', 'legacy'] as const)('opens a %s database concurrently', async 
   expect(first.session.workerId).not.toBe(second.session.workerId);
   const store = new WorkerStore(directory);
   try {
-    expect(store.checkOut('a', first.session.workerId, 'finished')).toBe(true);
+    expect(store.checkOut('a', first.session.workerId, 'finished')).toBe('removed');
     const snapshot = store.status('a');
     expect(snapshot.activeWorkers.map(({ gist }) => gist)).toEqual(
       kind === 'legacy' ? ['legacy', 'second'] : ['second'],
@@ -101,7 +101,7 @@ it('keeps positional v0.2.0 writes usable and invalidates stale activity', () =>
     const first = store.checkIn('a', { workerId: 'OLD001', gist: 'adopted' });
     expect(first.session?.lastSeenAt).toBeDefined();
     const second = store.checkIn('a', { gist: 'leaving' }).session!;
-    expect(store.checkOut('a', second.workerId, '')).toBe(true);
+    expect(store.checkOut('a', second.workerId, '')).toBe('removed');
     expect(store.status('a').recentlyFinished[0]?.summary).toBe('');
     old.exec(`
       BEGIN IMMEDIATE;
@@ -233,6 +233,8 @@ it('marks a departed peer and clears the marker when another process re-adopts i
       lastSeenAt: expect.any(String),
     });
     expect(adopted.activeWorkers[0]?.orphaned).toBeUndefined();
+    expect(store.checkOut('a', session.workerId, 'stale', session.lastSeenAt)).toBe('stillActive');
+    expect(store.list('a')[0]?.gist).toBe('resumed');
   } finally {
     store.close();
   }
@@ -279,7 +281,7 @@ it.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       writer.checkIn('a', { gist: 'staying' });
       const kill = process.kill;
       const probe = vi.spyOn(process, 'kill').mockImplementationOnce((pid, signal) => {
-        expect(writer.checkOut('a', session.workerId, 'done')).toBe(true);
+        expect(writer.checkOut('a', session.workerId, 'done')).toBe('removed');
         return kill(pid, signal);
       });
       try {
@@ -309,8 +311,8 @@ it('uses original join order for handoffs at the same timestamp and prunes depar
     const older = store.checkIn('a', { gist: 'older' }).session!;
     const leaving = store.checkIn('a', { gist: 'leaving', files: ['a.ts'] }).session!;
     store.checkIn('a', { workerId: leaving.workerId, gist: 'updated first departure' });
-    expect(store.checkOut('a', leaving.workerId, 'done')).toBe(true);
-    expect(store.checkOut('a', leaving.workerId, 'no-op')).toBe(false);
+    expect(store.checkOut('a', leaving.workerId, 'done')).toBe('removed');
+    expect(store.checkOut('a', leaving.workerId, 'no-op')).toBe('missing');
     const firstDeparture = {
       workerId: leaving.workerId,
       gist: 'updated first departure',

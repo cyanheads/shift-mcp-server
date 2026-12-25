@@ -1,19 +1,19 @@
 <div align="center">
   <h1>@cyanheads/shift-mcp-server</h1>
   <p><b>Lightweight coordination layer for multiple AI agents working on the same codebase simultaneously.</b>
-  <div>2 Tools • 1 Roster Resource • 1 Roster Resource Template • 1 Skill</div>
+  <div>3 Tools • 1 Roster Resource • 1 Roster Resource Template • 1 Skill</div>
   </p>
 </div>
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.3.0-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.4.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/shift-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/shift-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4%2B-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.3.0-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/shift-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/shift-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4%2B-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
 <div align="center">
 
-[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/shift-mcp-server/releases/latest/download/shift-mcp-server.mcpb) [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=shift-mcp-server&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjeWFuaGVhZHMvc2hpZnQtbWNwLXNlcnZlciJdfQ==) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22shift-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fshift-mcp-server%22%5D%7D)
+[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/shift-mcp-server/releases/latest/download/shift-mcp-server.mcpb) [![Install in Codex](https://img.shields.io/badge/Install_in-Codex-000000?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BT3BlbkFJPC90aXRsZT48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTIyLjI4MTkgOS44MjExYTUuOTg0NyA1Ljk4NDcgMCAwIDAtLjUxNTctNC45MTA4IDYuMDQ2MiA2LjA0NjIgMCAwIDAtNi41MDk4LTIuOUE2LjA2NTEgNi4wNjUxIDAgMCAwIDQuOTgwNyA0LjE4MThhNS45ODQ3IDUuOTg0NyAwIDAgMC0zLjk5NzcgMi45IDYuMDQ2MiA2LjA0NjIgMCAwIDAgLjc0MjcgNy4wOTY2IDUuOTggNS45OCAwIDAgMCAuNTExIDQuOTEwNyA2LjA1MSA2LjA1MSAwIDAgMCA2LjUxNDYgMi45MDAxQTUuOTg0NyA1Ljk4NDcgMCAwIDAgMTMuMjU5OSAyNGE2LjA1NTcgNi4wNTU3IDAgMCAwIDUuNzcxOC00LjIwNTggNS45ODk0IDUuOTg5NCAwIDAgMCAzLjk5NzctMi45MDAxIDYuMDU1NyA2LjA1NTcgMCAwIDAtLjc0NzUtNy4wNzI5em0tOS4wMjIgMTIuNjA4MWE0LjQ3NTUgNC40NzU1IDAgMCAxLTIuODc2NC0xLjA0MDhsLjE0MTktLjA4MDQgNC43NzgzLTIuNzU4MmEuNzk0OC43OTQ4IDAgMCAwIC4zOTI3LS42ODEzdi02LjczNjlsMi4wMiAxLjE2ODZhLjA3MS4wNzEgMCAwIDEgLjAzOC4wNTJ2NS41ODI2YTQuNTA0IDQuNTA0IDAgMCAxLTQuNDk0NSA0LjQ5NDR6bS05LjY2MDctNC4xMjU0YTQuNDcwOCA0LjQ3MDggMCAwIDEtLjUzNDYtMy4wMTM3bC4xNDIuMDg1MiA0Ljc4MyAyLjc1ODJhLjc3MTIuNzcxMiAwIDAgMCAuNzgwNiAwbDUuODQyOC0zLjM2ODV2Mi4zMzI0YS4wODA0LjA4MDQgMCAwIDEtLjAzMzIuMDYxNUw5Ljc0IDE5Ljk1MDJhNC40OTkyIDQuNDk5MiAwIDAgMS02LjE0MDgtMS42NDY0ek0yLjM0MDggNy44OTU2YTQuNDg1IDQuNDg1IDAgMCAxIDIuMzY1NS0xLjk3MjhWMTEuNmEuNzY2NC43NjY0IDAgMCAwIC4zODc5LjY3NjVsNS44MTQ0IDMuMzU0My0yLjAyMDEgMS4xNjg1YS4wNzU3LjA3NTcgMCAwIDEtLjA3MSAwbC00LjgzMDMtMi43ODY1QTQuNTA0IDQuNTA0IDAgMCAxIDIuMzQwOCA3Ljg3MnptMTYuNTk2MyAzLjg1NThMMTMuMTAzOCA4LjM2NCAxNS4xMTkyIDcuMmEuMDc1Ny4wNzU3IDAgMCAxIC4wNzEgMGw0LjgzMDMgMi43OTEzYTQuNDk0NCA0LjQ5NDQgMCAwIDEtLjY3NjUgOC4xMDQydi01LjY3NzJhLjc5Ljc5IDAgMCAwLS40MDctLjY2N3ptMi4wMTA3LTMuMDIzMWwtLjE0Mi0uMDg1Mi00Ljc3MzUtMi43ODE4YS43NzU5Ljc3NTkgMCAwIDAtLjc4NTQgMEw5LjQwOSA5LjIyOTdWNi44OTc0YS4wNjYyLjA2NjIgMCAwIDEgLjAyODQtLjA2MTVsNC44MzAzLTIuNzg2NmE0LjQ5OTIgNC40OTkyIDAgMCAxIDYuNjgwMiA0LjY2ek04LjMwNjUgMTIuODYzbC0yLjAyLTEuMTYzOGEuMDgwNC4wODA0IDAgMCAxLS4wMzgtLjA1NjdWNi4wNzQyYTQuNDk5MiA0LjQ5OTIgMCAwIDEgNy4zNzU3LTMuNDUzN2wtLjE0Mi4wODA1TDguNzA0IDUuNDU5YS43OTQ4Ljc5NDggMCAwIDAtLjM5MjcuNjgxM3ptMS4wOTc2LTIuMzY1NGwyLjYwMi0xLjQ5OTggMi42MDY5IDEuNDk5OHYyLjk5OTRsLTIuNTk3NCAxLjQ5OTctMi42MDY3LTEuNDk5N1oiLz48L3N2Zz4%3D)](https://developers.openai.com/codex/mcp) [![Install in GitHub Copilot](https://img.shields.io/badge/Install_in-GitHub_Copilot-000000?style=for-the-badge&logo=githubcopilot&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22shift-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fshift-mcp-server%22%5D%7D)
 
 [![Framework](https://img.shields.io/badge/Built%20on-@cyanheads/mcp--ts--core-67E8F9?style=flat-square)](https://www.npmjs.com/package/@cyanheads/mcp-ts-core)
 
@@ -31,15 +31,18 @@ Coordination layer for multiple AI agents working on the same codebase at once. 
 |:---|:---|
 | `shift_check_in` | Register or update a session. Returns the worker ID, active peers, declared-file overlaps, and recent check-out handoffs. |
 | `shift_check_out` | Remove an active session and leave its final declaration and optional summary for peers. |
+| `shift_status` | Inspect active claims and retained handoffs without joining the workspace. |
 
 ### Resources
 
 | Resource | Description |
 |:---|:---|
 | `shift://status` | Active workers and recent handoffs in the server's default workspace. |
-| `shift://status{?workspace}` | Active workers and recent handoffs for a selected workspace. Use the `statusUri` returned by either tool. |
+| `shift://status{?workspace}` | Active workers and recent handoffs for a selected workspace. Use the `statusUri` returned by any tool. |
 
-The same roster is returned inline by `shift_check_in`. Modern `subscriptions/listen` streams receive one update per committed check-in, session update, or actual removal at the workspace-qualified URI; the bare alias is also published for the server's default workspace. Mutations from either protocol era publish through the same server event bus. This framework's legacy delivery adapter requires polling; that limitation is not inherent to the 2025 protocol. Notifications stay within one process; reads always observe committed state from other processes.
+`shift_check_in` includes the active roster and the handoffs visible to the caller. `shift_status` and the resources show all handoffs still visible to any active session.
+
+Modern `subscriptions/listen` streams receive one update per committed check-in, session update, or actual removal at the workspace-qualified URI; the bare alias is also published for the server's default workspace. Mutations from either protocol era publish through the same server event bus. This framework's legacy delivery adapter requires polling; that limitation is not inherent to the 2025 protocol. Notifications stay within one process; reads always observe committed state from other processes.
 
 ### Skill
 
@@ -49,19 +52,27 @@ The same roster is returned inline by `shift_check_in`. Modern `subscriptions/li
 
 ### `shift_check_in` <sub>tool</sub>
 
-- Required `gist` plus optional `files`, `workspace`, and `workerId` (six ASCII letters/digits, case-insensitive) to update a session. IDs are stored and returned uppercase.
+- Provide a `gist` and optionally `files` and `workspace`. Omit `workerId` to join. The server also treats a form’s empty ID as omitted. To update your session, send the six ASCII letters or digits from your previous check-in. IDs are case-insensitive and returned uppercase.
 - Returns your session, `activeWorkers`, resolved `workspace`, and qualified `statusUri`. Each check-in updates `lastSeenAt`. Updates preserve omitted files and the original `checkedInAt`. Pass `files: []` to clear the declaration.
-- Declare repo-relative file paths. `overlaps` lists normalized files you share with active peers and the corresponding worker IDs. The comparison is lexical. An absolute workspace ID lets paths inside that root match equivalent relative paths. The original declarations stay intact.
-- `recentlyFinished` contains handoffs recorded after your original check-in. The coordination protocol and applicable solo, orphan, and overlap guidance appear as `notice` in structured output and as a text trailer.
+- Declare repo-relative file paths. `overlaps` lists normalized files you share with active peers and the corresponding worker IDs. The comparison is lexical. With an absolute workspace, `../app/src/api.ts` and `src/api.ts` match under `/work/app`. Paths outside the root compare as absolute paths. The original declarations stay intact.
+- By default, `recentlyFinished` contains handoffs recorded after your original check-in. Save `handoffCursor` and pass it as `afterHandoff` on the next update to request only newer handoffs. Retry with the same cursor to replay that window. A cursor ahead of the store counter fails with `invalid_handoff_cursor` before anything changes.
+- The coordination protocol and applicable solo, orphan, and overlap guidance appear as `notice` in structured output and as a text trailer.
 - An unknown `workerId` fails with reason `unknown_worker` (NotFound), a recovery hint, and the current roster.
 
 ---
 
 ### `shift_check_out` <sub>tool</sub>
 
-- Required `workerId` (six ASCII letters/digits, case-insensitive), optional `workspace` and one-sentence `summary`.
+- Required `workerId` (six ASCII letters/digits, case-insensitive), optional `workspace`, `ifLastSeenAt` and one-sentence `summary`. An empty summary is omitted.
+- Before clearing a stale claim, confirm the worker has stopped. Pass the observed `lastSeenAt` unchanged as `ifLastSeenAt`. If the row exists but the timestamp differs or is missing, `removed: false` and `stillActive: true` mean the session was kept. Check again with `shift_status`. Blank and null guards fail validation. Omitting the guard makes removal unconditional.
 - Returns `removed`, resolved `workspace`, qualified `statusUri`, and the ID/summary. An unknown or already-removed ID succeeds with `removed: false` and points to that roster without guessing why the ID is absent.
 - An actual removal records the final gist, files, optional summary, and check-out time for peers that were already active. Only an actual removal publishes a resource update.
+
+---
+
+### `shift_status` <sub>tool</sub>
+
+Pass the exact `workspace` to read its `activeWorkers`, `recentlyFinished`, resolved key and `statusUri`. An empty or omitted key reads the server default. This read preserves ownership and timestamps. It can show a handoff from before you joined, until the last worker who was present for it leaves.
 
 ---
 
@@ -70,7 +81,8 @@ The same roster is returned inline by `shift_check_in`. Modern `subscriptions/li
 - Returns `text/markdown` with the active roster and any handoffs visible to its oldest active session.
 - An orphan marker means the server confirmed the owning process was gone in the same PID namespace. Older records, owners outside that namespace, and inconclusive probes can leave ownership unverified. A running shared HTTP server cannot detect individual agent disconnects. Confirm a claim is stale before clearing it with `shift_check_out`.
 - The bare resource reads the process default workspace. The qualified template reads the exact identifier encoded in its URI.
-- Text output flattens CRLF, LF, and CR in gist and file displays. Table cells also escape backslashes and pipes. Stored declarations and structured fields retain their original values.
+- Copy the returned URI as written. The server decodes the workspace once. Encode a literal `%` as `%25` and `#` as `%23`.
+- Workspace keys and individual paths appear as JSON strings in code spans. Gists and summaries use JSON quoting when needed to preserve line breaks and distinguish literal escapes. An unpaired surrogate in a gist or summary becomes U+FFFD before storage and display.
 
 ## Features
 
@@ -87,7 +99,7 @@ Agent-friendly output:
 
 - Both client surfaces carry the same data — `structuredContent` from the output schema, markdown from `format()`
 - `shift_check_in` declares a typed error contract, so an unknown worker ID arrives with `data.reason` and a recovery hint
-- Failure responses embed the current roster, so an agent recovers in the same turn instead of calling again to orient
+- `unknown_worker` includes the active roster. Either mutation can return `roster_busy` with `retryable: true` if it cannot acquire the writer lock. Wait briefly and retry the same call.
 
 ## Getting started
 
@@ -210,8 +222,15 @@ WAL and `BEGIN IMMEDIATE` serialize mutations, ID allocation, and the returned r
 | `MCP_LOG_LEVEL` | Log level (RFC 5424). | `info` |
 | `LOGS_DIR` | Directory for log files (Node.js only). Set an absolute path to place logs outside the installed server directory. | `<server-package-root>/logs` |
 | `OTEL_ENABLED` | Enable [OpenTelemetry instrumentation](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry). | `false` |
+| `MCP_USAGE_REPORTING` | **Off by default.** Opt in to a daily summary of tool-call counts, failure types, and latency. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | unset (off) |
 
 See [`.env.example`](./.env.example) for the full list of optional overrides.
+
+### Usage reports
+
+Usage reports are **off by default**. Set `MCP_USAGE_REPORTING=true` to opt in. The server also accepts `1`, `yes`, `on`, `y`, and `enabled` (case-insensitive). A nonblank `DO_NOT_TRACK` setting keeps reports off unless it is `0`, `false`, `no`, or `off`. Unresolved `${…}` placeholders count as unset.
+
+When enabled, the server sends a summary to `https://telemetry.cyanheads.com/v1/reports` once a day and at shutdown. It includes tool-call counts, failure types, latency, server and runtime versions, OS, CPU architecture, and a keyed hash of a random installation ID. Reports never include argument values, results, error messages, environment values, or hostnames. Set `MCP_USAGE_REPORTING_ENDPOINT` to use your own receiver. [Full report format](https://github.com/cyanheads/mcp-ts-core/blob/main/framework-skills/api-telemetry/SKILL.md#usage-reports).
 
 ## Running the server
 
@@ -249,9 +268,9 @@ The Dockerfile defaults to HTTP transport, stateless session mode, logs at `/var
 |:----------|:--------|
 | `src/index.ts` | `createApp()` entry point — definitions, storage setup/teardown, server notifications. |
 | `src/config` | Storage directory and default workspace configuration. |
-| `src/mcp-server/tools` | Tool definitions (`check-in.tool.ts`, `check-out.tool.ts`). |
+| `src/mcp-server/tools` | Check-in, check-out and read-only status definitions. |
 | `src/mcp-server/resources` | Static default roster and workspace-qualified template. |
-| `src/services/worker-store` | Transactional SQLite worker store and table formatting. |
+| `src/services/worker-store` | Transactional SQLite worker store, migrations and ownership checks. |
 | `tests/` | Unit, smoke, integration, and fuzz suites mirroring `src/`. |
 
 ## Development guide

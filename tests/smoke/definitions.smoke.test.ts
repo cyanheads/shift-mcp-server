@@ -32,15 +32,17 @@ describe('shift definition smoke test', () => {
 
     const checkedOut = await checkOut.handler(
       checkOut.input.parse({ workerId: checkedIn.workerId, summary: 'smoke done' }),
-      createMockContext(),
+      createMockContext({ errors: checkOut.errors }),
     );
     expect(checkedOut).toEqual(expect.schemaMatching(checkOut.output));
     expect(checkOut.format?.(checkedOut)?.[0]).toEqual({
       type: 'text',
-      text: `Checked out Worker ${checkedIn.workerId}. Session ended.\nWorkspace: test\nStatus: shift://status?workspace=test\nRemoved: true\nSummary: smoke done`,
+      text: `Checked out Worker ${checkedIn.workerId}. Session ended.\nWorkspace: \`"test"\`\nStatus: \`shift://status?workspace=test\`\nRemoved: true\nSummary: smoke done`,
     });
 
     const emptied = await statusResource.handler({}, resourceCtx);
-    expect(emptied).toBe('## Active Workers (0)\nNo agents are currently active.');
+    expect(emptied).toBe(
+      'Workspace: `"test"`\n\n## Active Workers (0)\nNo agents are currently active.',
+    );
   });
 });

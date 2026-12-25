@@ -5,13 +5,15 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { markdown } from '@cyanheads/mcp-ts-core/utils';
 import {
+  formatFiles,
+  formatProse,
   formatRecentlyFinished,
   formatWorkersTable,
+  literal,
   orphanGuidance,
-  singleLine,
 } from '@/mcp-server/roster-format.js';
+import { activeWorkersSchema, handoffSchema } from '@/mcp-server/roster-output.js';
 import {
   getWorkerStore,
   notifyWorkspace,
@@ -27,21 +29,7 @@ const COORDINATION_PROTOCOL = `## Coordination Protocol
 - Keep your changes focused on your declared scope. If your scope changes significantly, run shift_check_in again with your worker ID to update.
 - When your session is complete, run shift_check_out with your worker ID.`;
 
-const workerSchema = z
-  .object({
-    workerId: z.string().describe('Worker ID.'),
-    gist: z.string().describe('What the worker is doing.'),
-    files: z.array(z.string()).describe('Declared file paths.'),
-    checkedInAt: z.string().describe('ISO 8601 check-in timestamp.'),
-    lastSeenAt: z.string().optional().describe('ISO 8601 timestamp of the most recent check-in.'),
-    orphaned: z.literal(true).optional().describe('The owning server process has exited.'),
-  })
-  .describe('An active worker session.');
-
-function fileLiteral(file: string): string {
-  return markdown().inlineCode(JSON.stringify(file)).build();
-}
-
+/** Creates or updates one session and publishes its committed roster change. */
 export const checkIn = tool('shift_check_in', {
   description: `This is a multi-agent workspace. Run this tool at the start of every working session to check in and receive coordination instructions. Provide a concise gist of what you're working on and the file paths you expect to modify (if known). If you already have a worker ID from a previous check-in, pass it to update your session.`,
   annotations: { readOnlyHint: false, idempotentHint: false },
@@ -57,15 +45,22 @@ export const checkIn = tool('shift_check_in', {
       .array(z.string().min(1))
       .optional()
       .describe(
-        'Repo-relative file paths you expect to modify. Omit if unknown — update later by calling again with your worker ID.',
+        'Repo-relative file paths you expect to modify. On update, omit files to keep current claims or pass [] to clear them.',
       ),
     workerId: z
-      .string()
-      .regex(WORKER_ID_PATTERN)
-      .toUpperCase()
-      .optional()
+      .preprocess(
+        (value) => (value === '' ? undefined : value),
+        z.string().regex(WORKER_ID_PATTERN).toUpperCase().optional(),
+      )
       .describe(
         'Your worker ID from a previous check-in. Omit on first call to receive a new one. Pass to update your session.',
+      ),
+    afterHandoff: z
+      .int()
+      .nonnegative()
+      .optional()
+      .describe(
+        'Return only handoffs after this handoffCursor and your original check-in. Omit for all handoffs since joining. The counter spans all workspaces in this store. Future values fail before any change.',
       ),
   }),
   output: z.object({
@@ -76,7 +71,7 @@ export const checkIn = tool('shift_check_in', {
     files: z.array(z.string()).describe('Your declared file paths.'),
     checkedInAt: z.string().describe('ISO 8601 timestamp of your check-in.'),
     lastSeenAt: z.string().describe('ISO 8601 timestamp of your most recent check-in.'),
-    activeWorkers: z.array(workerSchema).describe('All currently active workers.'),
+    activeWorkers: activeWorkersSchema,
     overlaps: z
       .array(
         z
@@ -90,34 +85,46 @@ export const checkIn = tool('shift_check_in', {
       )
       .describe('Your declared files that active peers have also declared.'),
     recentlyFinished: z
-      .array(
-        z
-          .object({
-            workerId: z.string().describe('ID of the worker that checked out.'),
-            gist: z.string().describe('The departing worker’s last working gist.'),
-            files: z.array(z.string()).describe('The departing worker’s last file declarations.'),
-            summary: z.string().optional().describe('The worker’s check-out summary, if provided.'),
-            checkedOutAt: z.string().describe('ISO 8601 check-out timestamp.'),
-          })
-          .describe('A worker handoff recorded on check-out.'),
-      )
-      .describe('Worker handoffs recorded since your original check-in.'),
+      .array(handoffSchema)
+      .describe(
+        'Worker handoffs since you joined, filtered to events newer than afterHandoff when supplied.',
+      ),
+    handoffCursor: z
+      .int()
+      .describe('Pass as afterHandoff on your next update to skip handoffs through this point.'),
   }),
 
   enrichment: {
     notice: z
       .string()
       .optional()
-      .describe('Coordination protocol and applicable solo, orphan, and overlap guidance.'),
+      .describe(
+        'Coordination protocol and applicable solo, orphan, overlap, and handoff guidance.',
+      ),
   },
 
   errors: [
+    {
+      reason: 'invalid_handoff_cursor',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'afterHandoff exceeds the current event counter.',
+      recovery: 'Omit afterHandoff or use a handoffCursor returned by this store.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'roster_busy',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'Another writer holds the roster lock.',
+      recovery: 'Wait briefly and retry the same call.',
+      retryable: true,
+      thrownBy: 'service',
+    },
     {
       reason: 'unknown_worker',
       code: JsonRpcErrorCode.NotFound,
       when: 'The supplied workerId has no active session in the selected workspace.',
       recovery:
-        'Use your original workspace and your own saved or confirmed workerId. If you cannot confirm it, omit workerId to start a new session.',
+        'Use your original workspace and your own saved or confirmed workerId. If you cannot confirm it, omit workerId to start a new session. Use shift_status to inspect the roster if your client cannot read resources.',
     },
   ],
 
@@ -125,7 +132,13 @@ export const checkIn = tool('shift_check_in', {
     ctx.signal.throwIfAborted();
     const workspace = resolveWorkspace(input.workspace);
     const uri = statusUri(workspace);
-    const { session, activeWorkers, recentlyFinished } = getWorkerStore().checkIn(workspace, input);
+    const { session, activeWorkers, recentlyFinished, handoffCursor } = getWorkerStore().checkIn(
+      workspace,
+      {
+        ...input,
+        gist: input.gist.toWellFormed(),
+      },
+    );
     if (!session) {
       throw ctx.fail(
         'unknown_worker',
@@ -143,13 +156,17 @@ export const checkIn = tool('shift_check_in', {
         ? `\n\n${input.workerId ? '' : "You're the first to check in. "}No other agents are currently active.`
         : '';
     const shared = overlaps
-      .map(({ file, workerIds }) => `${fileLiteral(file)} (${workerIds.join(', ')})`)
+      .map(({ file, workerIds }) => `${literal(file)} (${workerIds.join(', ')})`)
       .join('; ');
     const sharedNotice = shared
       ? `\n\nCoordinate with the listed workers before editing shared files: ${shared}.`
       : '';
+    const handoffs =
+      input.afterHandoff !== undefined && recentlyFinished.length === 0
+        ? '\n\nNo newer handoffs for this session.'
+        : '';
     ctx.enrich.notice(
-      `${COORDINATION_PROTOCOL}${solo}${orphanGuidance(activeWorkers)}${sharedNotice}`,
+      `${COORDINATION_PROTOCOL}${solo}${orphanGuidance(activeWorkers)}${sharedNotice}${handoffs}`,
     );
 
     return {
@@ -163,20 +180,22 @@ export const checkIn = tool('shift_check_in', {
       activeWorkers,
       overlaps,
       recentlyFinished,
+      handoffCursor,
     };
   },
 
   format(result) {
     const session = `## Your Session
 - **Worker ID:** ${result.workerId}
-- **Workspace:** ${singleLine(result.workspace)}
-- **Status:** ${result.statusUri}
-- **Gist:** ${singleLine(result.gist)}
-- **Files:** ${result.files.length > 0 ? singleLine(result.files.join(', ')) : '—'}
+- **Workspace:** ${literal(result.workspace)}
+- **Status:** \`${result.statusUri}\`
+- **Gist:** ${formatProse(result.gist)}
+- **Files:** ${formatFiles(result.files)}
 - **Checked in:** ${result.checkedInAt}
-- **Last seen:** ${result.lastSeenAt}`;
+- **Last seen:** ${result.lastSeenAt}
+- **Handoff cursor:** ${result.handoffCursor}`;
     const overlapRows = result.overlaps
-      .map(({ file, workerIds }) => `- ${fileLiteral(file)} · ${workerIds.join(', ')}`)
+      .map(({ file, workerIds }) => `- ${literal(file)} · ${workerIds.join(', ')}`)
       .join('\n');
     const overlaps = overlapRows ? `\n\n## Shared Files\n${overlapRows}` : '';
 

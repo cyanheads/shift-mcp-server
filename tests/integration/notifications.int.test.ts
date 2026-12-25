@@ -7,7 +7,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { expect, it } from 'vitest';
 
 it('delivers legacy and modern mutations once, only to matching workspace subscriptions', async () => {
@@ -57,7 +56,7 @@ it('delivers legacy and modern mutations once, only to matching workspace subscr
   };
   let sequence = 0;
 
-  async function post(
+  async function request(
     method: string,
     params: Record<string, unknown>,
     session?: string,
@@ -90,8 +89,13 @@ it('delivers legacy and modern mutations once, only to matching workspace subscr
       ? frames.map((line) => JSON.parse(line.slice(5))).find((message) => message.id === sequence)
       : JSON.parse(text);
     expect(body, text).toBeDefined();
-    expect(body.error).toBeUndefined();
     return { body, session: response.headers.get('mcp-session-id') ?? undefined };
+  }
+
+  async function post(...args: Parameters<typeof request>) {
+    const reply = await request(...args);
+    expect(reply.body.error).toBeUndefined();
+    return reply;
   }
 
   async function listen(uri: string) {
@@ -154,6 +158,43 @@ it('delivers legacy and modern mutations once, only to matching workspace subscr
     expect(guide).toBeDefined();
     const guideRead = await post('resources/read', { uri: guide.uri }, legacy.session);
     expect(guideRead.body.result.contents[0].text).toContain('name: shift-guide');
+    const listing = await post('tools/list', {}, legacy.session);
+    expect(listing.body.result.tools).toContainEqual(
+      expect.objectContaining({
+        name: 'shift_status',
+        annotations: expect.objectContaining({ readOnlyHint: true }),
+      }),
+    );
+    for (const malformed of ['%', '%A', '%ZZ', '%ED%A0%80', '%FF', '%E2%82']) {
+      const { body } = await request(
+        'resources/read',
+        { uri: `shift://status?workspace=${malformed}` },
+        legacy.session,
+      );
+      expect(body.error).toMatchObject({
+        code: -32007,
+        message:
+          'workspace: Invalid percent-encoding: each % must begin a %XX escape of valid UTF-8. Encode a literal % as %25.',
+        data: { issues: [expect.objectContaining({ path: ['workspace'] })] },
+      });
+    }
+    const workspace = 'project%2F + ?#研究';
+    const opaque = await post(
+      'tools/call',
+      {
+        name: 'shift_check_in',
+        arguments: { workspace, gist: 'opaque selector' },
+      },
+      legacy.session,
+    );
+    const { statusUri, workerId: opaqueId } = opaque.body.result.structuredContent;
+    expect(statusUri).toBe(
+      'shift://status?workspace=project%252F%20%2B%20%3F%23%E7%A0%94%E7%A9%B6',
+    );
+    for (const uri of [statusUri, statusUri.replaceAll('%2B', '+')]) {
+      const qualifiedRead = await post('resources/read', { uri }, legacy.session);
+      expect(qualifiedRead.body.result.contents[0].text).toContain(opaqueId);
+    }
     const qualified = await listen('shift://status?workspace=other');
     const bare = await listen('shift://status');
     const unmatched = await listen('shift://status?workspace=unrelated');
@@ -165,6 +206,17 @@ it('delivers legacy and modern mutations once, only to matching workspace subscr
     expect(created.body.result.isError).not.toBe(true);
     const workerId = created.body.result.structuredContent.workerId;
     await expect.poll(qualified).toBe(1);
+    const snapshot = await post(
+      'tools/call',
+      {
+        name: 'shift_status',
+        arguments: { workspace: 'other' },
+      },
+      legacy.session,
+    );
+    expect(snapshot.body.result.structuredContent.activeWorkers).toEqual(
+      created.body.result.structuredContent.activeWorkers,
+    );
     await post(
       'tools/call',
       {
@@ -192,8 +244,23 @@ it('delivers legacy and modern mutations once, only to matching workspace subscr
       legacy.session,
     );
     await expect.poll(bare).toBe(1);
-    await delay(100);
+    const empty = await post(
+      'resources/read',
+      { uri: 'shift://status?workspace=other' },
+      legacy.session,
+    );
+    expect(empty.body.result.contents[0].text).toContain('Active Workers (0)');
     expect(qualified()).toBe(3);
+    // A later committed update on the same stream must follow the no-op with no intervening event.
+    await post(
+      'tools/call',
+      {
+        name: 'shift_check_in',
+        arguments: { workspace: 'other', gist: 'barrier' },
+      },
+      legacy.session,
+    );
+    await expect.poll(qualified).toBe(4);
     expect(bare()).toBe(1);
     expect(unmatched()).toBe(0);
     const templates = await post('resources/templates/list', {}, legacy.session);
@@ -207,7 +274,8 @@ it('delivers legacy and modern mutations once, only to matching workspace subscr
       { uri: 'shift://status?workspace=other' },
       legacy.session,
     );
-    expect(read.body.result.contents[0].text).toContain('Active Workers (0)');
+    expect(read.body.result.contents[0].text).toContain('Active Workers (1)');
+    expect(read.body.result.contents[0].text).toContain('barrier');
   } finally {
     for (const controller of controllers) controller.abort();
     await Promise.all(consumers);

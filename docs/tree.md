@@ -1,6 +1,6 @@
 # shift-mcp-server - Directory Structure
 
-Generated on: 2026-11-21 17:04:37
+Generated on: 2026-12-25 23:38:27
 
 ```text
 shift-mcp-server/
@@ -152,8 +152,10 @@ shift-mcp-server/
 │   │   │   └── definitions/
 │   │   │       ├── check-in.tool.ts
 │   │   │       ├── check-out.tool.ts
-│   │   │       └── file-overlaps.ts
-│   │   └── roster-format.ts
+│   │   │       ├── file-overlaps.ts
+│   │   │       └── status.tool.ts
+│   │   ├── roster-format.ts
+│   │   └── roster-output.ts
 │   ├── services/
 │   │   └── worker-store/
 │   │       ├── process-ownership.ts
@@ -164,6 +166,7 @@ shift-mcp-server/
 │   ├── fuzz/
 │   │   └── shift-tools.fuzz.test.ts
 │   ├── integration/
+│   │   ├── mutations.int.test.ts
 │   │   ├── notifications.int.test.ts
 │   │   ├── project-workspace.int.test.ts
 │   │   ├── shift-contract.int.test.ts
@@ -200,6 +203,7 @@ shift-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

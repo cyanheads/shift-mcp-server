@@ -60,8 +60,8 @@ describe('formatWorkersTable', () => {
     };
     const table = formatWorkersTable([session]);
     expect(table.split('\n')).toHaveLength(3);
-    expect(table).toContain('a\\\\\\|b c d e\\\\');
-    expect(table).toContain('a\\\\\\\\\\|b c');
+    expect(table).toContain(String.raw`"a\\\\\|b\r\nc\nd\re\\\\"`);
+    expect(table).toContain('`"a\\\\\\\\\\|b\\rc"`');
     expect(session.gist).toBe('a\\|b\r\nc\nd\re\\');
   });
   it('returns "no agents" message for empty array', () => {
@@ -82,7 +82,7 @@ describe('formatWorkersTable', () => {
     expect(lines[0]).toBe('| Worker | Checked In | Working On | Files | Last Seen |');
     expect(lines[1]).toBe('|--------|------------|------------|-------|-----------|');
     expect(lines[2]).toBe(
-      '| ABC123 | 2026-03-23T14:30:00Z | Refactoring auth module | src/auth.ts | — |',
+      '| ABC123 | 2026-03-23T14:30:00Z | Refactoring auth module | `"src/auth.ts"` | — |',
     );
   });
 

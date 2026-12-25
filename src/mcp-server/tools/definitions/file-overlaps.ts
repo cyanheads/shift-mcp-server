@@ -2,7 +2,7 @@
  * @fileoverview Lexical, workspace-local comparison of declared file paths.
  * @module mcp-server/tools/definitions/file-overlaps
  */
-import { isAbsolute, normalize, relative, sep } from 'node:path';
+import { isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import type { WorkerSession } from '@/services/worker-store/worker-store.js';
 
 /** Compare a caller's files with peers from the same committed roster. */
@@ -13,9 +13,8 @@ export function findFileOverlaps(
 ): { file: string; workerIds: string[] }[] {
   const workspaceRoot = isAbsolute(workspace) ? normalize(workspace) : undefined;
   const comparisonPath = (file: string) => {
-    const normalized = normalize(file);
-    if (!workspaceRoot || !isAbsolute(normalized)) return normalized;
-
+    if (!workspaceRoot) return normalize(file);
+    const normalized = resolve(workspaceRoot, file);
     const fromRoot = relative(workspaceRoot, normalized);
     if (isAbsolute(fromRoot) || fromRoot === '..' || fromRoot.startsWith(`..${sep}`))
       return normalized;

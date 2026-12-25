@@ -14,8 +14,8 @@ export const statusResource = resource('shift://status', {
 
   handler(_params, ctx) {
     ctx.signal.throwIfAborted();
-    const { activeWorkers, recentlyFinished } = getWorkerStore().status(resolveWorkspace());
-    return formatRoster(activeWorkers, recentlyFinished);
+    const workspace = resolveWorkspace();
+    return formatRoster(workspace, getWorkerStore().status(workspace));
   },
 
   format: (text, meta) => [{ uri: meta.uri.href, text: text as string, mimeType: meta.mimeType }],

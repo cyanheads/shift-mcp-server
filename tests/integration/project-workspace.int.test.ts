@@ -96,7 +96,7 @@ it('uses the real launcher directory outside Git and honors caller and configure
     workspace: 'explicit',
     statusUri: 'shift://status?workspace=explicit',
   });
-  expect(caller.content[0].text).toContain('**Workspace:** explicit');
+  expect(caller.content[0].text).toContain('**Workspace:** `"explicit"`');
 });
 
 it.each(['regular file', 'missing path'])(
