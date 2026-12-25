@@ -1,6 +1,6 @@
 # shift-mcp-server - Directory Structure
 
-Generated on: 2026-12-25 23:38:27
+Generated on: 2026-12-25 23:59:20
 
 ```text
 shift-mcp-server/
@@ -27,6 +27,7 @@ shift-mcp-server/
 │   ├── 0.1.x/
 │   ├── 0.2.x/
 │   ├── 0.3.x/
+│   ├── 0.4.x/
 │   └── template.md
 ├── docs/
 │   └── design.md
